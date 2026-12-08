@@ -75,7 +75,10 @@ const lineList = (text: string) =>
 const hostPattern = (hosts: string[]) => {
     const escaped = hosts.map((host) => host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")
 
-    return new RegExp(String.raw`https?:\/\/(?:[a-z0-9-]+\.)*(?:${escaped})(?::\d+)?(?:[/?#][^\s)]*)?`, "i")
+    return new RegExp(
+        String.raw`https?:\/\/(?:[a-z0-9-]+\.)*(?:${escaped})(?=[:/?#)\s]|$)(?::\d+)?(?:[/?#][^\s)]*)?`,
+        "i",
+    )
 }
 
 // "De R$ 10 por R$ 10" não é desconto: o preço antigo só vale se for maior que o atual.
@@ -84,8 +87,9 @@ const normalizePrices = (value: number, oldValue: number) => ({
     oldValue: oldValue > value ? oldValue : null,
 })
 
-export function extractStoreUrl(text: string, options: OfferFieldsOptions = {}): string | null {
+export function extractStoreUrls(text: string, options: OfferFieldsOptions = {}): string[] {
     const storeUrl = hostPattern([...COMMON_HOSTS, ...(options.extraHosts ?? [])])
+    const urls: string[] = []
 
     for (const line of lineList(text)) {
         if (GROUP_LINE.test(line) && !storeUrl.test(line)) continue
@@ -94,11 +98,35 @@ export function extractStoreUrl(text: string, options: OfferFieldsOptions = {}):
 
         const match = line.match(storeUrl)
 
-        if (match) return match[0]
+        if (match && !urls.includes(match[0])) urls.push(match[0])
     }
 
-    return null
+    return urls
 }
+
+export function extractStoreUrl(text: string, options: OfferFieldsOptions = {}): string | null {
+    return extractStoreUrls(text, options)[0] ?? null
+}
+
+// Preços de linhas de produto (um por linha, ignorando parcela/cupom/cashback e a linha "De R$").
+const linePrices = (text: string) => {
+    const values = new Set<number>()
+
+    for (const line of lineList(text)) {
+        if (/^\s*de\s*:?\s*R\$/i.test(line)) continue
+
+        const match = line.match(new RegExp(PRICE))
+
+        if (!match || match.index === undefined || NOT_PRICE_PREFIX.test(line.slice(0, match.index))) continue
+
+        values.add(parseBrl(match[1]))
+    }
+
+    return values
+}
+
+// Mais de um link de loja e mais de um preço distinto: várias ofertas, misturar campos seria errado.
+const isMultiOffer = (text: string, urls: string[]) => urls.length > 1 && linePrices(text).size > 1
 
 export function extractPrices(text: string): { value: number; oldValue: number | null } | null {
     const lines = lineList(text)
@@ -188,7 +216,10 @@ export function extractTitle(text: string): string | null {
 export function extractOfferFields(text: string, options: OfferFieldsOptions = {}): OfferFields | null {
     const title = extractTitle(text)
     const prices = extractPrices(text)
-    const url = extractStoreUrl(text, options)
+    const urls = extractStoreUrls(text, options)
+    const url = urls[0]
+
+    if (isMultiOffer(text, urls)) return null
 
     if (!title || !prices || !url || prices.value <= 0) return null
 

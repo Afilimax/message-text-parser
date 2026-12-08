@@ -87,6 +87,27 @@ describe("extract-offer-fields", () => {
         expect(extractStoreUrl("https://t.me/grupo")).toBeNull()
     })
 
+    it("domínio sufixado ou parecido não é loja; URLs válidas seguem aceitas", () => {
+        expect(extractStoreUrl("https://amazon.com.evil.example/p")).toBeNull()
+        expect(extractStoreUrl("https://amzn.to.evil.example/p")).toBeNull()
+        expect(extractStoreUrl("https://evil-amazon.com/p")).toBeNull()
+        expect(extractStoreUrl("https://amazon.com")).toBe("https://amazon.com")
+        expect(extractStoreUrl("https://www.amazon.com.br:443/p?x=1#a")).toBe("https://www.amazon.com.br:443/p?x=1#a")
+        expect(extractStoreUrl("(https://amzn.to)")).toBe("https://amzn.to")
+    })
+
+    it("várias ofertas (links e preços distintos) não misturam campos", () => {
+        const multi = "Oferta A\nR$ 10,00\nhttps://amzn.to/a\nOferta B\nR$ 20,00\nhttps://amzn.to/b"
+
+        expect(extractOfferFields(multi)).toBeNull()
+        // mesmo preço em dois links, ou variantes com um link, continuam sendo uma oferta
+        expect(extractOfferFields("Mouse X\nR$ 10,00\nhttps://amzn.to/a\nhttps://amzn.to/b")).not.toBeNull()
+        expect(extractOfferFields("SSD X\nR$ 10,00\nR$ 20,00\nhttps://amzn.to/a")).not.toBeNull()
+        expect(
+            extractOfferFields("Mouse X\nDe R$ 20,00\nPor R$ 10,00\nhttps://amzn.to/a\nhttps://amzn.to/b"),
+        ).not.toBeNull()
+    })
+
     it("preço zero é rejeitado", () => {
         expect(extractOfferFields("Brinde grátis\nR$ 0,00\nhttps://amzn.to/a")).toBeNull()
     })
